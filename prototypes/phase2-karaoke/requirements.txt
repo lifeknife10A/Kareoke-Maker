@@ -1,0 +1,4 @@
+indic-transliteration==2.3.82
+epitran==1.35.2
+Pillow
+yt-dlp

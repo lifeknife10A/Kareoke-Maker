@@ -1,0 +1,37 @@
+name: Windows compatibility
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y
+      - name: Create main environment
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -r requirements-windows.txt
+      - name: Create timing environment
+        shell: pwsh
+        run: |
+          python -m venv .timing-venv
+          .\.timing-venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.timing-venv\Scripts\python.exe -m pip install -r prototypes\phase2-karaoke\timing-requirements.txt
+      - name: Run compatibility check
+        run: .\.venv\Scripts\python.exe scripts\platform_smoke_test.py --skip-models
+      - name: Run tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m unittest discover -s prototypes\phase2-karaoke -p "test_*.py"
+          Push-Location scripts
+          ..\.venv\Scripts\python.exe -m unittest test_kareoke.py test_kareoke_video.py
+          Pop-Location

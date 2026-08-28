@@ -1,0 +1,10 @@
+indic-transliteration==2.3.82
+librosa==1.0.0
+melband-roformer-infer @ git+https://github.com/openmirlab/melband-roformer-infer@77ff05e6ce533d85439d1e7a52d8316a2987c1b9
+numpy==2.5.2
+Pillow==12.3.0
+scipy==1.18.1
+soundfile==0.14.0
+torch==2.13.0
+tqdm==4.70.0
+yt-dlp==2026.8.19

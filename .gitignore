@@ -1,0 +1,11 @@
+.DS_Store
+.bve-venv/
+.model-cache/
+.timing-venv/
+.venv/
+.voice-venv/
+__pycache__/
+*.pyc
+prototypes/phase2-karaoke/work/
+experiment-input/
+outputs/
