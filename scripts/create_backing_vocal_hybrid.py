@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sound_file
-from audio_separator.separator.ensembler import Ensembler
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -139,6 +138,8 @@ def run_ffmpeg(input_path: Path, output_path: Path) -> None:
 
 
 def main() -> None:
+    from audio_separator.separator.ensembler import Ensembler
+
     arguments = parse_arguments()
     instrumental_path = Path(arguments.instrumental).expanduser().resolve()
     backing_vocal_paths = [

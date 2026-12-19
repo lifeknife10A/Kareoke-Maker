@@ -7,4 +7,4 @@ scipy==1.18.1
 soundfile==0.14.0
 torch==2.13.0
 tqdm==4.70.0
-yt-dlp==2026.8.19
+yt-dlp[default]==2026.12.12

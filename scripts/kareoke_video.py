@@ -9,9 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from song_source import create_safe_file_name, download_youtube_audio
 from tqdm import tqdm
-from yt_dlp import YoutubeDL
-
 
 workspace_path = Path(__file__).resolve().parents[1]
 python_path = Path(sys.executable).resolve()
@@ -200,22 +199,6 @@ def choose_song_metadata(video_information: dict) -> tuple[str, str]:
     return song_title, artist
 
 
-def create_safe_file_name(file_name: str) -> str:
-    safe_file_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", file_name)
-    safe_file_name = re.sub(r"\s+", " ", safe_file_name).strip(" .")
-    windows_reserved_names = {
-        "con",
-        "prn",
-        "aux",
-        "nul",
-        *(f"com{number}" for number in range(1, 10)),
-        *(f"lpt{number}" for number in range(1, 10)),
-    }
-    if safe_file_name.casefold() in windows_reserved_names:
-        safe_file_name += " Song"
-    return safe_file_name[:180] or "Karaoke"
-
-
 def choose_output_path(output_directory: Path, song_title: str) -> Path:
     output_directory.mkdir(parents=True, exist_ok=True)
     safe_song_title = create_safe_file_name(song_title)
@@ -231,43 +214,6 @@ def choose_output_path(output_directory: Path, song_title: str) -> Path:
         if not output_path.exists():
             return output_path
         copy_number += 1
-
-
-def download_youtube_audio(
-    youtube_url: str,
-    temporary_directory: Path,
-) -> tuple[Path, dict]:
-    output_template = str(temporary_directory / "source.%(ext)s")
-    download_options = {
-        "format": "bestaudio/best",
-        "noplaylist": True,
-        "outtmpl": output_template,
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "320",
-            }
-        ],
-    }
-    node_path = shutil.which("node")
-    if node_path:
-        download_options["js_runtimes"] = {
-            "node": {"path": node_path},
-        }
-
-    with YoutubeDL(download_options) as youtube_downloader:
-        video_information = youtube_downloader.extract_info(
-            youtube_url,
-            download=True,
-        )
-
-    downloaded_audio_path = temporary_directory / "source.mp3"
-    if not downloaded_audio_path.exists():
-        raise FileNotFoundError(
-            "The YouTube audio download did not create the expected MP3."
-        )
-    return downloaded_audio_path, video_information
 
 
 def remove_generated_sidecar_files(output_path: Path) -> None:

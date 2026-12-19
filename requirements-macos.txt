@@ -1,0 +1,3 @@
+melband-roformer-infer[mlx] @ git+https://github.com/openmirlab/melband-roformer-infer@77ff05e6ce533d85439d1e7a52d8316a2987c1b9
+scipy
+yt-dlp[default]==2026.12.12

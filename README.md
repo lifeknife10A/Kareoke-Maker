@@ -1,4 +1,81 @@
-# Local karaoke video pipeline
+# Kareoke Maker
+
+Create a stereo 320 kbps instrumental from one YouTube song or a local audio
+file. Audio processing runs on your computer. Internet access is needed to
+fetch a link and to download the model weights the first time.
+
+## Audio only
+
+After setup, run one of these commands. Replace the example link or path
+with a recording you have permission to use.
+
+```bash
+kareoke "https://www.youtube.com/watch?v=VIDEO_ID"
+kareoke "/path/to/song.mp3" --mode rich
+```
+
+Links use **rich** mode and save to Downloads. Local files keep the original
+**clean** mode and save beside the input. Use `--output-directory "folder"`
+to choose another location. Existing files are preserved with numbered copies.
+
+| Option | What you hear |
+| --- | --- |
+| `--mode clean` | Original separation and restoration, with no generated instruments |
+| `--mode rich` | Adaptive tonal balance plus quiet synthesized accompaniment |
+| `--mode rich --no-guide` | The richer backing without a flute-like melody cue |
+
+### How rich mode works
+
+1. Decode the source directly to a stereo floating-point WAV at 44.1 kHz.
+   The link workflow skips intermediate MP3 encoding.
+2. Run two Mel-Band RoFormer models sequentially. Keep the primary backing
+   as the starting point.
+3. Measure singing, bass and midrange levels through the song. Reduce bass
+   dominance where the backing sounds thin. Track sustained bass notes and
+   look for supporting pitches before adding string harmonies. Align plucked
+   notes to detected attacks.
+4. Estimate the sung melody with pYIN. Use its pitch to play a soft guide.
+   Uncertain pitches and unvoiced gaps are skipped.
+5. Control peaks and encode one MP3. Temporary stems are removed automatically.
+
+This is an estimated arrangement. It can miss notes or choose a wrong harmony,
+especially with overlapping singers, unusual tuning or fast changes. The
+generated parts cannot recover the original studio stems. Choose clean mode
+when you need only the instruments captured in the recording.
+
+## Apple Silicon audio setup
+
+Use Python 3.12, Git, FFmpeg (including ffprobe) and a current Node.js LTS.
+Run these commands in the cloned repository.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-macos.txt
+alias kareoke="\"$PWD/.venv/bin/python\" \"$PWD/scripts/kareoke.py\""
+kareoke --help
+```
+
+The alias lasts for this shell. You can also invoke
+`.venv/bin/python scripts/kareoke.py` directly. Apple Silicon uses MLX.
+No Whisper or lyric alignment setup is needed for audio.
+
+## Windows 11 audio setup
+
+With Python 3.12, Git, FFmpeg and Node.js LTS on PATH, open PowerShell in
+the cloned project. The audio workflow uses PyTorch on the CPU, including
+on Intel Iris Xe laptops.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-windows.txt
+.\bin\kareoke.cmd "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+If the full Windows setup is already installed, update the main environment
+with the same pip command. The existing `kareoke` command works in a new shell.
+
+## Optional karaoke video
+
 
 This project turns one YouTube song link into one local karaoke MP4:
 
@@ -13,7 +90,7 @@ This project turns one YouTube song link into one local karaoke MP4:
 The finished video is saved in the current user's `Downloads` folder. Model
 weights are downloaded once and reused locally. No paid API is required.
 
-## Windows 11
+### Windows 11 video setup
 
 Requirements:
 
@@ -53,12 +130,3 @@ yellow style because Essentia does not publish a native Windows Python wheel.
 This fallback never blocks video creation.
 
 See [WINDOWS.md](WINDOWS.md) for troubleshooting and verification details.
-
-## Existing macOS commands
-
-The existing commands remain unchanged:
-
-```bash
-kareoke "/absolute/path/to/song.mp3"
-kareoke-video "https://www.youtube.com/watch?v=VIDEO_ID"
-```

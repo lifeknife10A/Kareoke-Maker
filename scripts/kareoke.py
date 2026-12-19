@@ -2,16 +2,16 @@ import argparse
 import json
 import os
 import platform
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 import librosa
 import numpy as np
 import soundfile as sound_file
 from scipy.signal import istft, stft
+from song_source import create_safe_file_name, download_youtube_audio
 from tqdm import tqdm
-
 
 workspace_path = Path(__file__).resolve().parents[1]
 
@@ -55,12 +55,28 @@ def parse_arguments() -> argparse.Namespace:
     argument_parser = argparse.ArgumentParser(
         prog="kareoke",
         description=(
-            "Create one cleaned instrumental beside the input audio file."
+            "Create one stereo instrumental from a local file or YouTube song."
         ),
     )
     argument_parser.add_argument(
         "input_audio",
-        help="Path to the source song.",
+        help="Local song path or YouTube video URL.",
+    )
+    argument_parser.add_argument(
+        "--mode",
+        choices=["clean", "rich"],
+        help="Clean separation (default for files) or subtle reconstruction "
+             "(default for YouTube).",
+    )
+    argument_parser.add_argument(
+        "--no-guide",
+        action="store_true",
+        help="Omit the soft melody guide in rich mode.",
+    )
+    argument_parser.add_argument(
+        "--output-directory",
+        type=Path,
+        help="Defaults to Downloads for links or the source folder for files.",
     )
     argument_parser.add_argument(
         "--vocals-output",
@@ -114,18 +130,18 @@ def inspect_audio(audio_path: Path) -> dict:
     }
 
 
-def choose_output_path(input_audio_path: Path) -> Path:
-    output_file_name = f"{input_audio_path.stem} – Instrumental.mp3"
-    output_path = input_audio_path.parent / output_file_name
+def choose_output_path(directory: Path, song_title: str) -> Path:
+    output_file_name = f"{song_title} – Instrumental.mp3"
+    output_path = directory / output_file_name
     if not output_path.exists():
         return output_path
 
     copy_number = 2
     while True:
         output_file_name = (
-            f"{input_audio_path.stem} – Instrumental ({copy_number}).mp3"
+            f"{song_title} – Instrumental ({copy_number}).mp3"
         )
-        output_path = input_audio_path.parent / output_file_name
+        output_path = directory / output_file_name
         if not output_path.exists():
             return output_path
         copy_number += 1
@@ -599,8 +615,8 @@ def attenuate_exposed_vocal_harmonics(
     )
 
 
-def protect_headroom(audio: np.ndarray) -> np.ndarray:
-    target_peak = 10 ** (-1.0 / 20.0)
+def protect_headroom(audio: np.ndarray, peak_decibels: float = -1.0) -> np.ndarray:
+    target_peak = 10 ** (peak_decibels / 20.0)
     current_peak = np.max(np.abs(audio))
     if current_peak <= target_peak:
         return audio
@@ -627,12 +643,13 @@ def match_audio_shapes(
 
 def main() -> None:
     arguments = parse_arguments()
-    input_audio_path = Path(arguments.input_audio).expanduser().resolve()
+    is_link = "://" in arguments.input_audio
+    mode = arguments.mode or ("rich" if is_link else "clean")
+    if arguments.no_guide and mode != "rich":
+        raise ValueError("--no-guide requires rich mode.")
     vocal_output_path = None
     if arguments.vocals_output:
         vocal_output_path = Path(arguments.vocals_output).expanduser().resolve()
-    if not input_audio_path.is_file():
-        raise FileNotFoundError(f"Input audio not found: {input_audio_path}")
     if not separator_path.is_file():
         raise FileNotFoundError(f"Separator is missing: {separator_path}")
     if vocal_output_path is not None and vocal_output_path.exists():
@@ -640,11 +657,30 @@ def main() -> None:
             f"Vocal output already exists: {vocal_output_path}"
         )
 
-    input_information = inspect_audio(input_audio_path)
-    output_audio_path = choose_output_path(input_audio_path)
-
     with tempfile.TemporaryDirectory(prefix="kareoke-") as temporary_folder:
         temporary_folder_path = Path(temporary_folder)
+        if is_link:
+            input_audio_path, information = download_youtube_audio(
+                arguments.input_audio, temporary_folder_path, convert_to_mp3=False
+            )
+            title = information.get("track") or information.get("title") or "Song"
+            # Leave room for the suffix even with multi-byte song titles.
+            title = create_safe_file_name(title).encode("utf-8")[:200].decode(
+                "utf-8", errors="ignore"
+            )
+            default_directory = Path.home() / "Downloads"
+        else:
+            input_audio_path = Path(arguments.input_audio).expanduser().resolve()
+            if not input_audio_path.is_file():
+                raise FileNotFoundError(f"Input audio not found: {input_audio_path}")
+            title = input_audio_path.stem
+            default_directory = input_audio_path.parent
+
+        output_directory = arguments.output_directory or default_directory
+        output_directory = output_directory.expanduser().resolve()
+        output_directory.mkdir(parents=True, exist_ok=True)
+        output_audio_path = choose_output_path(output_directory, title)
+        input_information = inspect_audio(input_audio_path)
         input_folder_path = temporary_folder_path / "input"
         primary_output_folder_path = temporary_folder_path / "primary"
         secondary_output_folder_path = temporary_folder_path / "secondary"
@@ -725,45 +761,62 @@ def main() -> None:
                     subtype="FLOAT",
                 )
 
-            progress_bar.set_description("Restoring dynamics")
-            vocal_activity = calculate_vocal_activity(
-                primary_vocal_audio,
-                sample_rate,
-            )
-            restored_primary_audio = apply_multiband_restoration(
-                primary_instrumental_audio,
-                vocal_activity,
-                sample_rate,
-            )
-            progress_bar.update(1)
+            if mode == "rich":
+                from accompaniment import reconstruct
 
-            progress_bar.set_description("Combining models")
-            combined_audio = blend_secondary_model(
-                restored_primary_audio,
-                secondary_instrumental_audio,
-                vocal_activity,
-            )
-            progress_bar.update(1)
+                progress_bar.set_description("Analyzing accompaniment")
+                cleaned_audio = reconstruct(
+                    primary_instrumental_audio,
+                    secondary_instrumental_audio,
+                    primary_vocal_audio,
+                    sample_rate,
+                    include_guide=not arguments.no_guide,
+                )
+                progress_bar.update(2)
+            else:
+                progress_bar.set_description("Restoring dynamics")
+                vocal_activity = calculate_vocal_activity(
+                    primary_vocal_audio,
+                    sample_rate,
+                )
+                restored_primary_audio = apply_multiband_restoration(
+                    primary_instrumental_audio,
+                    vocal_activity,
+                    sample_rate,
+                )
+                progress_bar.update(1)
 
-            progress_bar.set_description("Cleaning vocal residue")
-            exposure_amount = calculate_exposed_vocal_amount(
-                combined_audio,
-                primary_vocal_audio,
-                sample_rate,
-            )
-            cleaned_audio = cancel_correlated_vocal(
-                combined_audio,
-                primary_vocal_audio,
-                exposure_amount,
-                sample_rate,
-            )
-            cleaned_audio = attenuate_exposed_vocal_harmonics(
-                cleaned_audio,
-                primary_vocal_audio,
-                exposure_amount,
-                sample_rate,
-            )
-            cleaned_audio = protect_headroom(cleaned_audio)
+                progress_bar.set_description("Combining models")
+                combined_audio = blend_secondary_model(
+                    restored_primary_audio,
+                    secondary_instrumental_audio,
+                    vocal_activity,
+                )
+                progress_bar.update(1)
+
+                progress_bar.set_description("Cleaning vocal residue")
+                exposure_amount = calculate_exposed_vocal_amount(
+                    combined_audio,
+                    primary_vocal_audio,
+                    sample_rate,
+                )
+                cleaned_audio = cancel_correlated_vocal(
+                    combined_audio,
+                    primary_vocal_audio,
+                    exposure_amount,
+                    sample_rate,
+                )
+                cleaned_audio = attenuate_exposed_vocal_harmonics(
+                    cleaned_audio,
+                    primary_vocal_audio,
+                    exposure_amount,
+                    sample_rate,
+                )
+            if not np.isfinite(cleaned_audio).all():
+                raise ValueError("The instrumental contains invalid samples.")
+            # Leave extra headroom for MP3 encoding of the generated attacks.
+            peak_decibels = -1.5 if mode == "rich" else -1.0
+            cleaned_audio = protect_headroom(cleaned_audio, peak_decibels)
             cleaned_wave_path = temporary_folder_path / "cleaned.wav"
             sound_file.write(
                 cleaned_wave_path,
