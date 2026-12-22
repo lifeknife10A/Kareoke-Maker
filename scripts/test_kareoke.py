@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import accompaniment
+import arrangement
 import kareoke
 import numpy
 import song_source
@@ -95,7 +96,7 @@ class SongSourceTests(unittest.TestCase):
                     kareoke, "run_separator", side_effect=separate
                 ) as separator,
                 patch.object(
-                    accompaniment, "reconstruct", wraps=accompaniment.reconstruct
+                    arrangement, "reconstruct", wraps=arrangement.reconstruct
                 ) as rich,
             ):
                 client = downloader.return_value.__enter__.return_value

@@ -113,7 +113,7 @@ Push-Location "scripts"
 try {
     & $mainPython -m unittest `
         "test_kareoke.py" `
-        "test_kareoke_video.py"
+        "test_kareoke_video.py" "test_v2.py"
 }
 finally {
     Pop-Location

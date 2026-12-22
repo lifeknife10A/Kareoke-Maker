@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -727,53 +728,62 @@ def main() -> None:
                 "instrumental",
             )
 
-            primary_instrumental_audio, sample_rate = load_stereo_audio(
-                primary_instrumental_path
-            )
-            primary_vocal_audio, vocal_sample_rate = load_stereo_audio(
-                primary_vocal_path
-            )
-            secondary_instrumental_audio, secondary_sample_rate = (
-                load_stereo_audio(secondary_instrumental_path)
-            )
-            if not (
-                sample_rate == vocal_sample_rate == secondary_sample_rate
-            ):
-                raise ValueError("Separated stem sample rates do not match.")
-            (
-                primary_instrumental_audio,
-                primary_vocal_audio,
-                secondary_instrumental_audio,
-            ) = match_audio_shapes(
-                [
-                    primary_instrumental_audio,
-                    primary_vocal_audio,
-                    secondary_instrumental_audio,
-                ]
-            )
-
-            if vocal_output_path is not None:
-                vocal_output_path.parent.mkdir(parents=True, exist_ok=True)
-                sound_file.write(
-                    vocal_output_path,
-                    primary_vocal_audio,
-                    sample_rate,
-                    subtype="FLOAT",
-                )
-
+            cleaned_wave_path = temporary_folder_path / "cleaned.wav"
             if mode == "rich":
-                from accompaniment import reconstruct
+                from arrangement import reconstruct
+                from audio_export import export
 
-                progress_bar.set_description("Analyzing accompaniment")
-                cleaned_audio = reconstruct(
-                    primary_instrumental_audio,
-                    secondary_instrumental_audio,
-                    primary_vocal_audio,
-                    sample_rate,
+                progress_bar.set_description("Comparing V2 arrangements")
+                sections = reconstruct(
+                    prepared_input_path,
+                    primary_instrumental_path,
+                    secondary_instrumental_path,
+                    primary_vocal_path,
+                    cleaned_wave_path,
                     include_guide=not arguments.no_guide,
                 )
-                progress_bar.update(2)
+                progress_bar.update(3)
+                if vocal_output_path is not None:
+                    vocal_output_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(primary_vocal_path, vocal_output_path)
+                progress_bar.set_description("Verifying instrumental")
+                peak = export(cleaned_wave_path, output_audio_path)
+                tqdm.write(f"Compared {len(sections)} sections. True peak {peak:.1f} dBTP.")
             else:
+                primary_instrumental_audio, sample_rate = load_stereo_audio(
+                    primary_instrumental_path
+                )
+                primary_vocal_audio, vocal_sample_rate = load_stereo_audio(
+                    primary_vocal_path
+                )
+                secondary_instrumental_audio, secondary_sample_rate = (
+                    load_stereo_audio(secondary_instrumental_path)
+                )
+                if not (
+                    sample_rate == vocal_sample_rate == secondary_sample_rate
+                ):
+                    raise ValueError("Separated stem sample rates do not match.")
+                (
+                    primary_instrumental_audio,
+                    primary_vocal_audio,
+                    secondary_instrumental_audio,
+                ) = match_audio_shapes(
+                    [
+                        primary_instrumental_audio,
+                        primary_vocal_audio,
+                        secondary_instrumental_audio,
+                    ]
+                )
+
+                if vocal_output_path is not None:
+                    vocal_output_path.parent.mkdir(parents=True, exist_ok=True)
+                    sound_file.write(
+                        vocal_output_path,
+                        primary_vocal_audio,
+                        sample_rate,
+                        subtype="FLOAT",
+                    )
+
                 progress_bar.set_description("Restoring dynamics")
                 vocal_activity = calculate_vocal_activity(
                     primary_vocal_audio,
@@ -812,42 +822,39 @@ def main() -> None:
                     exposure_amount,
                     sample_rate,
                 )
-            if not np.isfinite(cleaned_audio).all():
-                raise ValueError("The instrumental contains invalid samples.")
-            # Leave extra headroom for MP3 encoding of the generated attacks.
-            peak_decibels = -1.5 if mode == "rich" else -1.0
-            cleaned_audio = protect_headroom(cleaned_audio, peak_decibels)
-            cleaned_wave_path = temporary_folder_path / "cleaned.wav"
-            sound_file.write(
-                cleaned_wave_path,
-                cleaned_audio,
-                sample_rate,
-                subtype="FLOAT",
-            )
-            progress_bar.update(1)
+                if not np.isfinite(cleaned_audio).all():
+                    raise ValueError("The instrumental contains invalid samples.")
+                cleaned_audio = protect_headroom(cleaned_audio)
+                sound_file.write(
+                    cleaned_wave_path,
+                    cleaned_audio,
+                    sample_rate,
+                    subtype="FLOAT",
+                )
+                progress_bar.update(1)
 
-            progress_bar.set_description("Exporting instrumental")
-            run_command(
-                [
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-n",
-                    "-i",
-                    str(cleaned_wave_path),
-                    "-af",
-                    (
-                        "alimiter=limit=0.891251:attack=5:release=100:"
-                        "level=false:latency=true"
-                    ),
-                    "-codec:a",
-                    "libmp3lame",
-                    "-b:a",
-                    "320k",
-                    str(output_audio_path),
-                ]
-            )
+                progress_bar.set_description("Exporting instrumental")
+                run_command(
+                    [
+                        "ffmpeg",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-n",
+                        "-i",
+                        str(cleaned_wave_path),
+                        "-af",
+                        (
+                            "alimiter=limit=0.891251:attack=5:release=100:"
+                            "level=false:latency=true"
+                        ),
+                        "-codec:a",
+                        "libmp3lame",
+                        "-b:a",
+                        "320k",
+                        str(output_audio_path),
+                    ]
+                )
             output_information = inspect_audio(output_audio_path)
             duration_difference = abs(
                 output_information["duration"] - input_information["duration"]

@@ -33,5 +33,5 @@ jobs:
         run: |
           .\.venv\Scripts\python.exe -m unittest discover -s prototypes\phase2-karaoke -p "test_*.py"
           Push-Location scripts
-          ..\.venv\Scripts\python.exe -m unittest test_kareoke.py test_kareoke_video.py
+          ..\.venv\Scripts\python.exe -m unittest test_kareoke.py test_kareoke_video.py test_v2.py
           Pop-Location

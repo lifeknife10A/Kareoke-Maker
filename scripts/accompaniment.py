@@ -168,11 +168,12 @@ def melody_phrases(voice, sample_rate):
             yield group[section] * 128 / 11025, melody
 
 
-def reconstruction_levels(music, voice, sample_rate):
+def reconstruction_levels(music, voice, sample_rate, reference=None):
     """Return 100 ms envelopes for balance, backing and melody guide."""
     volume = smooth(level_frames(music, sample_rate), 0.65)
     singing = smooth(level_frames(voice, sample_rate), 0.4)
-    reference = max(0.001, numpy.percentile(volume, 85))
+    if reference is None:
+        reference = max(0.001, numpy.percentile(volume, 85))
     activity = numpy.clip((singing / reference - 0.05) / 0.30, 0, 1)
     bass = band_filter(music, sample_rate, 145, "lowpass")
     presence = band_filter(music, sample_rate, [220, 2600], "bandpass")
@@ -243,32 +244,7 @@ def reconstruct(primary, secondary, vocals, sample_rate, include_guide=True):
     if max(balance.max(), guide.max()) < 1e-5:
         return primary.copy()
 
-    amount = expand(balance, len(primary), sample_rate)[:, None]
-    combined = primary + 0.15 * amount * (secondary - primary)
-    bass = band_filter(combined, sample_rate, 145, "lowpass")
-    upper = combined - band_filter(combined, sample_rate, 370, "lowpass")
-    # At full strength, keep the lows near their original level and bring
-    # the upper accompaniment forward by about 3 dB.
-    result = combined + amount * (0.31 * combined - 0.43 * bass + 0.10 * upper)
-    # Fade faint midrange spill when the singer is almost entirely alone.
-    # Keep the low notes intact and never subtract the vocal waveform.
-    singing = level_frames(voice, sample_rate)
-    # Consonants can fall between two voiced frames.
-    singing = numpy.maximum(singing, smooth(singing, 0.38))
-    relative_level = level_frames(music, sample_rate) / (singing + 1e-7)
-    exposed = (singing > 0.005) & (relative_level < 0.2)
-    if numpy.any(exposed):
-        # Protect bright percussion fills during a brief vocal pause.
-        bright = level_frames(
-            band_filter(music, sample_rate, 3000, "highpass"), sample_rate
-        )
-        spill = exposed & (bright < numpy.maximum(0.0004, 0.003 * singing))
-        reduction = smooth(spill.astype("float32"), 0.2)
-        middle = combined.mean(axis=1)
-        spill_band = band_filter(middle, sample_rate, 220, "highpass")
-        attenuation = 0.92 * expand(reduction, len(result), sample_rate)
-        result -= (attenuation * spill_band)[:, None]
-
+    result = restore_balance(primary, secondary, voice, balance, sample_rate)
     additions = numpy.zeros_like(primary)
     attacks = percussion_times(music, sample_rate)
     for start, end, notes in bass_phrases(music, sample_rate):
@@ -286,4 +262,42 @@ def reconstruct(primary, secondary, vocals, sample_rate, include_guide=True):
     if numpy.any(additions):
         add_room(additions, sample_rate)
         result += additions
+    return result
+
+
+def restore_balance(primary, secondary, voice, balance, sample_rate):
+    music = primary.mean(axis=1)
+    amount = expand(balance, len(primary), sample_rate)[:, None]
+    combined = primary + 0.15 * amount * (secondary - primary)
+    bass = band_filter(combined, sample_rate, 145, "lowpass")
+    upper = combined - band_filter(combined, sample_rate, 370, "lowpass")
+    # At full strength, keep the lows near their original level and bring
+    # the upper accompaniment forward by about 3 dB.
+    result = combined + amount * (0.31 * combined - 0.43 * bass + 0.10 * upper)
+    return clean_exposed(result, combined, music, voice, sample_rate)
+
+
+def clean_exposed(result, combined, music, voice, sample_rate, sustained_only=False):
+    # Fade faint midrange spill when the singer is almost entirely alone.
+    # Keep the low notes intact and never subtract the vocal waveform.
+    singing = level_frames(voice, sample_rate)
+    # Consonants can fall between two voiced frames.
+    singing = numpy.maximum(singing, smooth(singing, 0.38))
+    relative_level = level_frames(music, sample_rate) / (singing + 1e-7)
+    exposed = (singing > 0.005) & (relative_level < 0.2)
+    if numpy.any(exposed):
+        # Protect bright percussion fills during a brief vocal pause.
+        bright = level_frames(
+            band_filter(music, sample_rate, 3000, "highpass"), sample_rate
+        )
+        spill = exposed & (bright < numpy.maximum(0.0004, 0.003 * singing))
+        if sustained_only:
+            # Short dips are common around drum fills and backing solos.
+            spill = ndimage.binary_opening(spill, structure=numpy.ones(12))
+        reduction = smooth(spill.astype("float32"), 0.2)
+        middle = combined.mean(axis=1)
+        spill_band = band_filter(middle, sample_rate, 220, "highpass")
+        attenuation = 0.92 * expand(reduction, len(result), sample_rate)
+        result -= (attenuation * spill_band)[:, None]
+
     return result

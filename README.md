@@ -24,24 +24,44 @@ to choose another location. Existing files are preserved with numbered copies.
 | `--mode rich` | Adaptive tonal balance plus quiet synthesized accompaniment |
 | `--mode rich --no-guide` | The richer backing without a flute-like melody cue |
 
-### How rich mode works
+### How V2 rich mode works
 
-1. Decode the source directly to a stereo floating-point WAV at 44.1 kHz.
-   The link workflow skips intermediate MP3 encoding.
-2. Run two Mel-Band RoFormer models sequentially. Keep the primary backing
-   as the starting point.
-3. Measure singing, bass and midrange levels through the song. Reduce bass
-   dominance where the backing sounds thin. Track sustained bass notes and
-   look for supporting pitches before adding string harmonies. Align plucked
-   notes to detected attacks.
-4. Estimate the sung melody with pYIN. Use its pitch to play a soft guide.
-   Uncertain pitches and unvoiced gaps are skipped.
-5. Control peaks and encode one MP3. Temporary stems are removed automatically.
+1. Decode to stereo 44.1 kHz floating-point WAV and run both Mel-Band
+   RoFormer models one at a time.
+2. Find musical sections and compare recurring passages. Use bass notes,
+   attack timing and the estimated sung pitch to shape quiet backing parts.
+3. Compare five options per section. These include the primary instrumental,
+   restored backing and three amounts of synthesized accompaniment.
+   Level-matched comparisons weight musical fit at 35%, midrange clarity at
+   30%, dynamics at 20% and stereo width at 15%. A replacement needs to beat
+   the original by more than five points. Sparse passages can stay sparse.
+4. Crossfade overlapping sections. Encode one 320 kbps MP3 and decode it
+   to check sample count, stereo format and true peak. If the peak exceeds
+   −1 dBTP, lower the gain and encode again from the WAV.
 
 This is an estimated arrangement. It can miss notes or choose a wrong harmony,
 especially with overlapping singers, unusual tuning or fast changes. The
 generated parts cannot recover the original studio stems. Choose clean mode
 when you need only the instruments captured in the recording.
+
+### Optional V2 benchmark
+
+Run these commands in separate terminals from the repository root on Mac.
+The first command processes twelve recordings sequentially. The second
+displays progress. Supply your own local Dhool recording on the first run.
+
+```bash
+.venv/bin/python scripts/benchmark_v2.py --dhool "/path/to/Dhool.mp3"
+.venv/bin/python scripts/benchmark_v2.py --watch
+```
+
+On Windows use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
+Run the first command again to resume. Add `--remix` to rebuild the mixes
+after changing settings. The benchmark keeps decoded sources, stems and
+per-section reports under `outputs/v2-review/`. It reuses cached sources
+even if the supplied path changes. Move the corresponding song folder
+aside before testing a different recording. Verified exports still need
+listening review.
 
 ## Apple Silicon audio setup
 

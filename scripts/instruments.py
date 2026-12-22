@@ -41,14 +41,19 @@ def add_strings(track, sample_rate, start, end, notes):
         )
 
 
-def add_pluck(track, sample_rate, picking, notes):
+def add_pluck(track, sample_rate, picking, notes, variation=0):
     """Pick a short arpeggio within one measured bass phrase."""
     if not picking:
         return
     root = notes[0]
     higher = notes[1] if len(notes) > 1 and notes[1] < root + 12 else root + 12
     top = max(root + 12, notes[-1])
-    pattern = [root, higher, root + 12, top, higher, root + 12]
+    patterns = [
+        [root, higher, root + 12, top, higher, root + 12],
+        [root, root + 12, higher, top, root + 12, higher],
+        [higher, root, root + 12, higher, top, root + 12],
+    ]
+    pattern = patterns[variation % len(patterns)]
     time = numpy.arange(round(2.1 * sample_rate)) / sample_rate
     envelope = ramp(time / 0.003) * ramp((time[-1] - time) / 0.2)
     bend = 0.08 * numpy.exp(-time / 0.043)
